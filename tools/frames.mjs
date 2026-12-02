@@ -82,9 +82,17 @@ const port = srv.address().port;
     // The built page, as Netscape 2 to 4 are handed it: the early script in the head ahead of any content, and the two
     // scripts they cannot parse hidden from them by language="JavaScript1.5".
     const html = fs.readFileSync(path.join(root, 'frames.html'), 'utf8');
-    const early = html.indexOf('"frames.app.html" + location.search');
+    const early = html.indexOf('"frames.app.html" + cdomS');
     ok(early > 0 && html.lastIndexOf('<script>', early) > 0 && early < html.indexOf('<div') && early < html.indexOf('</head>'),
       'the early script is in the head, ahead of any content, and names the page\'s app document');
+    // The query goes into the frameset's markup: run as a browser that passes it unescaped would (Netscape 2 to 4; Chrome
+    // escapes it first), a quote or an angle bracket in it is written as its percent escape, so it cannot end the src.
+    const earlyStart = html.lastIndexOf('<script>', early) + '<script>'.length;
+    const earlyCode = html.slice(earlyStart, html.indexOf('</script>', early));
+    let written = '';
+    vm.runInNewContext(earlyCode, { document: { write: (t) => { written += t; } }, location: { search: '?a="><b id=x onmouseover=\'f()\'>' } });
+    ok(written.includes('src="frames.app.html?a=%22%3E%3Cb id=x onmouseover=%27f()%27%3E"') && (written.match(/</g) || []).length === 4,
+      `the early script writes a query with quotes and angle brackets percent-escaped, inside the frame's src: ${written}`);
     const hidden = [...html.matchAll(/<script language="JavaScript1\.5">\s*\n([^\n]{0,60})/g)].map((m) => m[1]);
     ok(hidden.length === 2 && /cdom shim:|GENERATED from/.test(hidden[0]) && hidden[1].startsWith('function cdomBootDom'),
       `the inlined shim and the boot's second part are language="JavaScript1.5" scripts, which Netscape 2 to 4 skip: ${JSON.stringify(hidden)}`);

@@ -279,6 +279,13 @@ def png_cases():
     extra = zlib.compress(filtered([r.reshape(-1) for r in small], 3) + bytes(40960), 6)
     path = write_png("pastlast.png", 300, 20, 2, 8, None, zdata=extra)
     case("png-past-last-row-rgb", path, 300, 300, area_avg(small, *fit_box(300, 20, 300, 300)), maxkb=os.path.getsize(path) // 1024 + 85)
+    # a deflate bomb after the last row: 64 MB of zeros (about 64 KB of stream), and an adler32 that does not match.
+    # Once every row is made, a stream that fills the buffer again stops, and the image is what the rows made, as
+    # Chromium's libpng takes it (it ignores the adler32): the 64 MB are never inflated, so the adler32 is never read
+    bomb = bytearray(zlib.compress(filtered([r.reshape(-1) for r in small], 3) + bytes(64 << 20), 9))
+    bomb[-1] ^= 0xff
+    path = write_png("bomb.png", 300, 20, 2, 8, None, zdata=bytes(bomb))
+    case("png-bomb-past-last-row-rgb", path, 300, 300, area_avg(small, *fit_box(300, 20, 300, 300)), maxkb=os.path.getsize(path) // 1024 + 85)
     # Paeth as a wavefront (docs/image-png-speed.md): the sink hands over runs of up to 4 Paeth rows, so the rows here are
     # Paeth runs of every length 1 to 5 (a 5 is a 4 and a 1), each followed by a row of None, Sub, Up or Avg in turn,
     # and the first row Paeth (its row above is the zero row); RGB and RGBA, an odd width. The pixels are a formula
