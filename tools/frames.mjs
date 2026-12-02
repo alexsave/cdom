@@ -87,8 +87,10 @@ const port = srv.address().port;
       'the early script is in the head, ahead of any content, and names the page\'s app document');
     // The query goes into the frameset's markup: run as a browser that passes it unescaped would (Netscape 2 to 4; Chrome
     // escapes it first), a quote or an angle bracket in it is written as its percent escape, so it cannot end the src.
-    const earlyStart = html.lastIndexOf('<script>', early) + '<script>'.length;
-    const earlyCode = html.slice(earlyStart, html.indexOf('</script>', early));
+    // found by its frameset, not by the line checked above, so this check fails on its own when the escape is gone
+    const frameset = html.indexOf('<frameset');
+    const earlyStart = html.lastIndexOf('<script>', frameset) + '<script>'.length;
+    const earlyCode = html.slice(earlyStart, html.indexOf('</script>', frameset));
     let written = '';
     vm.runInNewContext(earlyCode, { document: { write: (t) => { written += t; } }, location: { search: '?a="><b id=x onmouseover=\'f()\'>' } });
     ok(written.includes('src="frames.app.html?a=%22%3E%3Cb id=x onmouseover=%27f()%27%3E"') && (written.match(/</g) || []).length === 4,
