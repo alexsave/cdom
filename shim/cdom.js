@@ -638,11 +638,16 @@ var cdom = (() => {
         canvas.height = fullHeight;
         const context = canvas.getContext("2d");
         context.putImageData(pixels(pixelsPtr, width, height, channels, context), x, y);
-        canvas.toBlob((blob) => blob.arrayBuffer().then((data) => deliver(exports.cd_encoded, token, data)), str(mime), quality / 100);
+        // a canvas the browser cannot encode (past its size limit) gives no blob: answered with no bytes
+        canvas.toBlob((blob) => blob ? blob.arrayBuffer().then((data) => deliver(exports.cd_encoded, token, data))
+          : exports.cd_encoded(token, exports.cd_bytes_buf(0), 0), str(mime), quality / 100);
     }
     // An image file's bytes in C memory as a url(blob:) on a style property, set once the image has
     // decoded (so no frame paints the property with nothing behind it), then answered with
     // cd_image(token, 1); bytes that do not decode set nothing and answer 0.
+    // Each url a node's property shows is in node.$u (by property) until nothing shows it: then it is
+    // revoked, when a later image takes the property, or when the node has left the document and its id
+    // is gone (unshow).
     function image_bytes(id, property, bytesPtr, length, mime, token) {
         const node = nodes[id];
         const name = str(property);
@@ -651,6 +656,14 @@ var cdom = (() => {
         image.src = url;
         image.decode().then(() => {
             node.style.setProperty(name, `url(${url})`);
+            const shown = node.$u || (node.$u = {});
+            if (shown[name]) {
+                URL.revokeObjectURL(shown[name]);
+            }
+            shown[name] = url;
+            if (nodes[id] !== node) {
+                unshow(node); // the id went while the image decoded
+            }
             exports.cd_image(token, 1);
         }, () => {
             URL.revokeObjectURL(url);
@@ -664,9 +677,23 @@ var cdom = (() => {
         if (node && node.$i === id) {
             node.$i = undefined;
         }
+        if (node && node.$u) {
+            unshow(node);
+        }
         nodes[id] = undefined;
         listenMask[id * 2] = 0;
         listenMask[id * 2 + 1] = 0;
+    }
+    // The urls a node no longer in the document showed: revoked, since no id can bring it back. A node left
+    // in place after its id was freed still shows its picture, and keeps its url.
+    function unshow(node) {
+        if (node.isConnected === true) {
+            return;
+        }
+        for (const name in node.$u) {
+            URL.revokeObjectURL(node.$u[name]);
+        }
+        node.$u = undefined;
     }
     function remove(id) {
         nodes[id].remove();
@@ -963,7 +990,8 @@ var cdom = (() => {
     // after the piece before. One read is kept in flight ahead of C. Where Blob.stream is missing, FileReader reads
     // slices of the size asked.
     const readers = [null];
-    const posted = [];
+    const posted = []; // the queue from postedAt on; emptied whenever it runs dry, so a dequeue is O(1)
+    let postedAt = 0;
     let postPort;
     function postTask(f) {
         if (typeof MessageChannel === "undefined") {
@@ -972,7 +1000,15 @@ var cdom = (() => {
         }
         if (!postPort) {
             const channel = new MessageChannel();
-            channel.port1.onmessage = () => posted.shift()();
+            channel.port1.onmessage = () => {
+                const f = posted[postedAt];
+                posted[postedAt++] = undefined;
+                if (postedAt === posted.length) {
+                    posted.length = 0;
+                    postedAt = 0;
+                }
+                f();
+            };
             postPort = channel.port2;
         }
         posted.push(f);
@@ -1296,6 +1332,7 @@ var cdom = (() => {
             try {
                 worker = new Worker(jobScript);
             } catch (error) {
+                delete jobLive[token];
                 jobAnswer(token, 2);
                 return;
             }
@@ -1310,6 +1347,9 @@ var cdom = (() => {
             worker.postMessage([compiled, input, args, file], file ? [args] : [input, args]);
         }, () => {
             delete jobModules[name];
+            if (job.stopped) {
+                return; // stopped: never answered
+            }
             delete jobLive[token];
             jobAnswer(token, 2);
         });
@@ -1388,18 +1428,20 @@ var cdom = (() => {
     function store_get(token, keyPtr, keyLen, ms) {
         const key = utf8(keyPtr, keyLen);
         let answered = false;
+        let timer;
         const answer = (data) => {
             if (answered) {
                 return;
             }
             answered = true;
+            clearTimeout(timer);
             if (isBytes(data)) {
                 deliver(exports.cd_store_got, token, data);
             } else {
                 exports.cd_store_got(token, 0, -1);
             }
         };
-        setTimeout(answer, ms);
+        timer = setTimeout(answer, ms);
         // the error must not reach answer: only a miss may follow a failure
         storeRequest((store) => store.get(key)).then(answer, () => answer());
     }
@@ -1661,11 +1703,13 @@ var cdom = (() => {
     // timeout when deadlineMs passes first (0: no deadline).
     function fonts_wait(token, deadlineMs) {
         let answered = false;
+        let timer;
         const answer = (status) => {
             if (answered) {
                 return;
             }
             answered = true;
+            clearTimeout(timer);
             exports.cd_fonts_done(token, status);
         };
         if (!doc.fonts) {
@@ -1673,7 +1717,7 @@ var cdom = (() => {
             return;
         }
         if (deadlineMs) {
-            setTimeout(() => answer(FONTS_TIMEOUT), deadlineMs);
+            timer = setTimeout(() => answer(FONTS_TIMEOUT), deadlineMs);
         }
         doc.fonts.ready.then(() => answer(FONTS_READY));
     }

@@ -163,7 +163,7 @@ uint32_t cd_fmt_len(char *dst, double v, uint32_t unit);
 cd_id cd_id_new(void);
 void cd_id_free(cd_id id);           /* JS drops its reference; no DOM change. Freeing a free id traps;
                                       * freeing a reserved id (below CD_FIRST_ID) does nothing. */
-void cd_tag_set(cd_id id, uint32_t tag); /* app data per node, for events */
+void cd_tag_set(cd_id id, uint32_t tag); /* app data per node, for events; traps on a reserved or free id */
 uint32_t cd_tag(cd_id id);
 uint32_t cd_ids_live(void);          /* ids handed out and not freed (the reserved ids not counted) */
 uint32_t cd_ids_high(void);          /* the highest id ever handed out: the size of the shim's node table */
@@ -234,7 +234,8 @@ void cd_set_style_num(cd_id id, cd_str prop, double v, uint32_t unit);
  * file's bytes arrive in cd_on_encoded(token, p, len), valid until it returns. quality is 0 to 100
  * (traps over 100), toBlob's quality times 100: for the lossy types (JPEG, WebP) higher keeps more
  * detail in more bytes (80 to 92 is the usual range for photos); PNG is lossless and ignores it. A
- * browser that cannot encode mime gives PNG instead (Safari has no WebP encoder). */
+ * browser that cannot encode mime gives PNG instead (Safari has no WebP encoder). A picture the browser
+ * cannot encode at all (a canvas past its size limit) answers len 0. */
 void cd_encode_image(const uint8_t *px, uint32_t w, uint32_t h, uint32_t n, cd_str mime, uint32_t quality,
                      uint32_t token);
 /* The same, the pixels placed at (x, y) in an image of W x H whose rest is transparent (black in a
@@ -681,7 +682,8 @@ typedef struct {
 } cd_list_fns;
 void cd_list_update(cd_list *L, const uint32_t *keys, uint32_t n, const cd_list_fns *f);
 /* The list's DOM already went (an ancestor was cleared or removed): free every item's ids,
- * emit nothing for their nodes, and leave the list empty. */
+ * emit nothing for their nodes, and leave the list empty, its items array freed too, so the struct may
+ * be freed or reused (an update after it starts from no items). */
 void cd_list_forget(cd_list *L, const cd_list_fns *f);
 
 /* The string wrappers: each function above that takes a cd_str, as a macro of its own name that passes

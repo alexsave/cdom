@@ -150,9 +150,13 @@ typedef struct {
 /* The inflate's sink: each row that is whole and out of the window (no later match reads it) is unfiltered where
  * it is, in the inflate's buffer, against the row above it (kept there too), turned into RGBA and scaled (a run of up to
  * 4 Paeth rows among those is unfiltered at once, then scaled in order: cd_image_unfilter_run); bytes
- * past the last row are dropped. Answers the bytes to drop: all before the row above the next. */
+ * past the last row are dropped. Answers the bytes to drop: all before the row above the next. A stream that
+ * fills the buffer again once every row is made stops (-1), and finish takes that as the image's end, as
+ * Chromium's libpng does (it ignores the adler32): a deflate bomb after the last row costs one buffer, not
+ * the CPU to inflate a thousand times the file's size. */
 static int64_t rows(void *c, uint8_t *b, uint32_t n, int last) {
     pctx *x = c;
+    if (x->done == x->h && !last) return -1;
     uint32_t row = x->stride + 1, lim = last ? n : n > CD_INFLATE_WINDOW ? n - CD_INFLATE_WINDOW : 0;
     while (x->done < x->h && x->row_at + row <= lim) {
         uint8_t *cur = b + x->row_at;
@@ -231,7 +235,7 @@ static uint32_t first_idat(cd_image_dec *d, pctx *x) {
 /* The inflate's answer, once final: a stream cut short, refused or with a different adler32, or a row with no filter,
  * is CORRUPT; so is one that ended short of the last row (the scaler has no image then). */
 static uint32_t finish(cd_image_dec *d, pctx *x, uint32_t st) {
-    if (st != CD_INFLATE_OK) return CD_IMAGE_CORRUPT;
+    if (st != CD_INFLATE_OK && !(st == CD_INFLATE_STOPPED && x->done == x->h)) return CD_IMAGE_CORRUPT;
     uint8_t *o = cd_image_scaler_take(&x->sc);
     if (!o) return CD_IMAGE_CORRUPT;
     d->rgba = o; d->w = x->sc.ow; d->h = x->sc.oh;

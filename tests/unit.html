@@ -109,6 +109,8 @@ cdom.start(checkPage ? 'unit_check.wasm' : 'unit.wasm', 'm', undefined, { openSt
             depth: ['a build nested 9 deep (8 open)', () => x.t_trap_depth(), () => x.t_trap_depth_shown() === 8],
             otherUp: ['a region whose up is another region than the one building', () => x.t_trap_up_other(), () => true],
             renderLoop: ['renders that keep asking for renders (16 rounds)', () => x.t_dirty_loop(), () => x.t_dirty_n() === 16],
+            tagMount: ['cd_tag_set on the mount (a reserved id: no tag is written at address 0)', () => x.t_trap_tag_mount(), () => true],
+            tagFreed: ['cd_tag_set on a freed id', () => x.t_trap_tag_freed(), () => true],
             boundUnbound: ['a set on an unbound value', () => x.t_trap_bound_unbound(), () => true],
             boundTmp: ['cd_bound_set given a runtime string (its id says nothing of its bytes)', () => x.t_trap_bound_tmp(), () => true],
             stateLoop: ['views that keep changing what they watch (16 rounds)', () => x.t_state_loop(), () => x.t_state_loop_n() === 16],
@@ -705,6 +707,24 @@ cdom.start(checkPage ? 'unit_check.wasm' : 'unit.wasm', 'm', undefined, { openSt
             want.push(...(x >= 1 && x < 4 && y >= 1 && y < 3 ? [40 * i, 255 - 30 * i, 7 * i, 255] : [0, 0, 0, 0])); }
         return JSON.stringify(rgbGot) === JSON.stringify(want) || `got ${JSON.stringify(rgbGot)}`;
     });
+    // The same picture set twice on one property, then its node removed: each blob: url is revoked once nothing
+    // shows it (a revoked url no longer fetches).
+    const fetches = async (u) => { try { await (await fetch(u)).arrayBuffer(); return true; } catch (e) { return false; } };
+    const reimageUrl = () => { const e = $('#reimage > div'); return e ? e.style.backgroundImage.slice(5, -2) : ''; };
+    let reimage = 'no picture';
+    if (rgbDone) {
+        x.t_reimage(0);
+        await until(() => x.t_reimage_answer(0) !== -1);
+        const u1 = reimageUrl();
+        x.t_reimage(1);
+        await until(() => x.t_reimage_answer(1) !== -1);
+        const u2 = reimageUrl(), shown = [await fetches(u1), await fetches(u2)];
+        x.t_reimage(2);
+        reimage = [x.t_reimage_answer(0) === 1, x.t_reimage_answer(1) === 1, u1.startsWith('blob:') && u2.startsWith('blob:') && u1 !== u2,
+          shown[0] === false, shown[1] === true, await fetches(u2) === false];
+    }
+    check('cd_set_image_bytes revokes each blob: url once nothing shows it: the first when a second picture takes its property, the second when its node is removed', () =>
+      (Array.isArray(reimage) && reimage.every(Boolean)) || JSON.stringify(reimage));
     // The quality: the same noise as JPEG at 20 and at 95 (95 keeps more, in more bytes), and as PNG at 0 and
     // 100 (lossless: the same bytes); a quality over 100 traps.
     x.t_quality();
@@ -1296,9 +1316,9 @@ cdom.start(checkPage ? 'unit_check.wasm' : 'unit.wasm', 'm', undefined, { openSt
         const log = (a, b) => { const v = []; for (let i = a; i < b; i++) v.push(x.t_rows_log(i, 0) + '@' + (x.t_rows_before() - x.t_rows_log(i, 1))); return v.join(); };
         const step = (k) => { try { x.t_rows(k); } catch (e) { threw += k + ': ' + e; } return { dom: lis(), n: x.t_rows_n(), live: x.t_ids_live() - live0 }; };
         const s0 = step(0), s1 = step(1), l1 = log(0, s1.n), s2 = step(2), s3 = step(3), l3 = log(s2.n, s3.n), s4 = step(4), l4 = log(s3.n, s4.n);
-        check('regions in list rows: a row\'s region and its cleanup go with the row (removed, or all replaced), before any of the row\'s ids; a move keeps them; the list\'s outer region forgets it, and every row\'s cleanup runs', () => {
+        check('regions in list rows: a row\'s region and its cleanup go with the row (removed, or all replaced), before any of the row\'s ids; a move keeps them; the list\'s outer region forgets it, every row\'s cleanup runs, and its items array is freed', () => {
             const r = [s0.dom === '1,2,3,4' && s0.n === 0 && s0.live === 13, s1.dom === '1,3,4' && l1 === '2@0' && s1.live === 10,
-              s2.dom === '4,3,1' && s2.n === 1, s3.dom === '5,6' && l3 === '4@0,3@3,1@6' && s3.live === 7, s4.dom === '' && l4 === '5@0,6@3' && s4.live === 0];
+              s2.dom === '4,3,1' && s2.n === 1, s3.dom === '5,6' && l3 === '4@0,3@3,1@6' && s3.live === 7, s4.dom === '' && l4 === '5@0,6@3' && s4.live === 0, x.t_rows_items_gone() === 1];
             return (!threw && r.every(Boolean)) || JSON.stringify({ r, s0, s1, l1, s2, s3, l3, s4, l4, threw });
         });
     }

@@ -686,8 +686,23 @@ EXPORT("t_image_bad") void t_image_bad(void) {
     cd_open("div"); cd_name_open(unimaged = cd_id_new()); cd_close();
     cd_set_image_bytes(unimaged, "background-image", junk, sizeof junk, "image/png", 80);
 }
+/* The RGB picture (t_image_rgb's bytes) set twice on one property of one div, then the div removed: the shim
+ * revokes each blob: url once nothing shows it (k 0 and 1 set, 2 removes). */
+static cd_id reimaged;
+static int32_t reimage_answer[2] = {-1, -1};
+EXPORT("t_reimage") void t_reimage(uint32_t k) {
+    if (k == 0) {
+        cd_id s = section("reimage");
+        cd_at(s, CD_APPEND);
+        cd_open("div"); cd_name_open(reimaged = cd_id_new()); cd_close();
+    }
+    if (k < 2) cd_set_image_bytes(reimaged, "background-image", rgb_png, rgb_len, "image/png", 85 + k);
+    else cd_remove(reimaged);
+}
+EXPORT("t_reimage_answer") int32_t t_reimage_answer(uint32_t k) { return reimage_answer[k]; }
 void cd_on_image(uint32_t token, uint32_t ok) {
     enter();
+    if (token == 85 || token == 86) { reimage_answer[token - 85] = (int32_t)ok; return; }
     if (token == 79 || token == 80) image_answer[token - 79] = (int32_t)ok;
     if (token == 79) cd_set_style(imaged, "--landed", "1");
     hold(imaged); /* no cd_flush: the export does it */
@@ -1923,6 +1938,8 @@ EXPORT("t_rows") void t_rows(uint32_t step) {
 EXPORT("t_rows_log") uint32_t t_rows_log(uint32_t i, uint32_t live) { return live ? rows_live_at[i] : rows_log[i]; }
 EXPORT("t_rows_n") uint32_t t_rows_n(void) { return rows_n; }
 EXPORT("t_rows_before") uint32_t t_rows_before(void) { return rows_before; }
+/* 1 when the list forgotten holds no items array (cd_list_forget frees it, so the struct may go) */
+EXPORT("t_rows_items_gone") uint32_t t_rows_items_gone(void) { return !rows_list.items && !rows_list.n && !rows_list.cap; }
 
 /* 22. cd_dirty: renders run once each, in the order asked, before the entry from JS returns (here a
  * click through cd_on, so cd_event's flush runs them); rounds, cd_undirty, cd_render_now. Each render
@@ -2066,6 +2083,9 @@ EXPORT("t_bound_live") uint32_t t_bound_live(void) {
 }
 static cd_bound trap_b;
 static char trap_bytes[] = "a"; /* mutable, so it is a runtime string, read on use */
+/* cd_tag_set on the mount (before any id is made, its table is not there), and on a freed id */
+EXPORT("t_trap_tag_mount") void t_trap_tag_mount(void) { cd_tag_set(CD_MOUNT, 1); }
+EXPORT("t_trap_tag_freed") void t_trap_tag_freed(void) { cd_id id = cd_id_new(); cd_id_free(id); cd_tag_set(id, 1); }
 EXPORT("t_trap_bound_unbound") void t_trap_bound_unbound(void) { cd_bound_set_num(&trap_b, 1); } /* the node would be id 0 */
 EXPORT("t_trap_bound_tmp") void t_trap_bound_tmp(void) { /* cd_bound_set given a runtime string */
     cd_id s = section("trapbound"), t;
