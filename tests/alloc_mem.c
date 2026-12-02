@@ -108,6 +108,21 @@ static uint32_t answered;
 static void got(void *, uint32_t status, const uint8_t *p, uint32_t len) {
     answered += status == 200 && len == FILE20 && p[0] == 7 && p[len - 1] == 7;
 }
+/* W1, W2: blocks whose end would be past the 4 GiB a wasm32 address holds. The first of each takes just under 2 GiB
+ * (memory.grow maps it, nothing writes it), so the top is past 2 GiB; then a second of the same size, and a small
+ * block at the top grown to it, must each answer 0. Where top + size wrapped to low memory, the room check passed
+ * and the heap handed out a block that ran past the end, its top moved back under blocks in use. 1: refused;
+ * 0: placed; 2: the host refused the first (no answer). */
+#define NEAR2G 0x7fffffffu
+EXPORT("w1") uint32_t w1(void) {
+    if (!cd_alloc_try(NEAR2G)) return 2;
+    return cd_alloc_try(NEAR2G) == 0;
+}
+EXPORT("w2") uint32_t w2(void) {
+    if (!cd_alloc_try(NEAR2G)) return 2;
+    uint8_t *top = cd_alloc(65536); /* large, at the top: a realloc grows it where it is */
+    return cd_realloc_try(top, NEAR2G) == 0;
+}
 EXPORT("ask") void ask(void) { cd_http_cb(got, 0, "GET", 3, "/big", 4, "", 0, 0, 0, 0); }
 EXPORT("answered") uint32_t answered_n(void) { return answered; }
 EXPORT("pages") uint32_t pages_now(void) { return pages(); }

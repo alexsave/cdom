@@ -42,17 +42,20 @@ static int heap_grow(uint32_t pages) {
      * -1 is read signed (unsigned, every answer is >= 0 and a refusal reads as room). */
     return (intptr_t)__builtin_wasm_memory_grow(0, pages) >= 0;
 }
-/* Room up to need at the top: the memory grown when need is past its end. 0: memory.grow refused. The
- * compare is inlined (the bump path's whole cost while the memory has room); the grow is one function, so
+/* Room for size bytes at base (the top, or a block that ends there; base <= heap_end): the memory grown
+ * when they run past its end. 0: memory.grow refused, or base + size is past the 4 GiB a wasm32 address
+ * holds. The compare is of sizes, never of base + size, which wraps to low memory near 4 GiB and would
+ * pass. It is inlined (the bump path's whole cost while the memory has room); the grow is one function, so
  * the module holds one copy of it, not one per caller. */
-static __attribute__((noinline)) int heap_more(uintptr_t need) {
-    uint32_t pages = (uint32_t)((need - heap_end + 65535) >> 16);
+static __attribute__((noinline)) int heap_more(uintptr_t base, uint32_t size) {
+    if (size > UINTPTR_MAX - base) return 0;
+    uint32_t pages = (uint32_t)((size - (heap_end - base) + 65535) >> 16);
     if (!heap_grow(pages)) return 0;
     heap_end += (uintptr_t)pages << 16;
     return 1;
 }
-static inline __attribute__((always_inline)) int heap_room(uintptr_t need) {
-    return need <= heap_end || heap_more(need);
+static inline __attribute__((always_inline)) int heap_room(uintptr_t base, uint32_t size) {
+    return size <= heap_end - base || heap_more(base, size);
 }
 static inline __attribute__((always_inline)) void heap_init(void) {
     if (!heap_ptr) {
@@ -100,13 +103,12 @@ static inline __attribute__((always_inline)) void *heap_alloc_or(uint32_t n, int
     }
     if (p) return p;
     heap_init();
-    uintptr_t need = heap_ptr + size;
-    if (!heap_room(need)) {
+    if (!heap_room(heap_ptr, size)) {
         if (may_fail) return 0;
         __builtin_trap(); /* out of memory */
     }
     uint32_t *h = (uint32_t *)heap_ptr;
-    heap_ptr = need;
+    heap_ptr += size;
     h[0] = c;
     h[1] = size; /* read for a large block alone */
     return h + 2;
@@ -148,7 +150,7 @@ static __attribute__((noinline)) void heap_big_free(void *p) {
 static void *heap_grow_top(void *p, uint32_t n) {
     uint32_t *h = (uint32_t *)p - 2;
     uint32_t size = (n + 8 + HEAP_GRAIN - 1) & ~(HEAP_GRAIN - 1);
-    if ((uintptr_t)h + heap_cap(p) + 8 != heap_ptr || !heap_room((uintptr_t)h + size)) return 0;
+    if ((uintptr_t)h + heap_cap(p) + 8 != heap_ptr || !heap_room((uintptr_t)h, size)) return 0;
     heap_ptr = (uintptr_t)h + size;
     h[0] = HEAP_BIG;
     h[1] = size;
@@ -651,7 +653,10 @@ void cd_remove(cd_id id) {
     release(id);
 }
 
-void cd_tag_set(cd_id id, uint32_t tag) { tags[id] = tag; }
+void cd_tag_set(cd_id id, uint32_t tag) {
+    if (id < CD_FIRST_ID || id >= next_id || !alive[id]) __builtin_trap(); /* the mount, a reserved or a free id */
+    tags[id] = tag;
+}
 uint32_t cd_tag(cd_id id) { return id < tags_cap ? tags[id] : 0; }
 
 int cd_input_whole(cd_id id, char *dst, uint32_t cap, uint32_t *len) {
@@ -1405,7 +1410,9 @@ void cd_list_forget(cd_list *L, const cd_list_fns *f) {
         f->destroy(f->ctx, &L->items[i]);
         cd_id_free(L->items[i].node);
     }
-    L->n = 0;
+    cd_free(L->items);
+    L->items = 0;
+    L->n = L->cap = 0;
 }
 
 void cd_list_update(cd_list *L, const uint32_t *keys, uint32_t n, const cd_list_fns *f) {

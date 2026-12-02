@@ -58,6 +58,13 @@ for (const [mod, at] of [['alloc_try.wasm', 'at the cap'], ['alloc_try_max.wasm'
     check('a free run under the top goes back with the top block freed after it: 100,000 small blocks fit in their room', s8 === 0, `${s8} pages`);
     check('a large block freed at the top gives its room back: 100,000 small blocks after it grow nothing', s6 === 0, `${s6} pages`);
 }
+// A block that would end past 4 GiB (tests/alloc_mem.c, W1 and W2): refused, never placed where top + size wrapped.
+for (const [name, what] of [['w1', 'cd_alloc_try'], ['w2', 'cd_realloc_try growing the top block']]) {
+    const x = await fresh('alloc_mem.wasm');
+    const r = call(() => x[name]());
+    check(`${what} past 4 GiB answers 0: with the top past 2 GiB, a block of just under 2 GiB more is refused, not placed where its end wrapped to low memory`, r === 1,
+      r === 2 ? 'the host refused the first 2 GiB' : 'answered ' + r);
+}
 // An answer's bytes, as the shim delivers them (cd_bytes_buf, then cd_net_http): freed once the callback
 // returned, so two 20 MB answers and then 20 MB of the app's own take the room of one.
 {

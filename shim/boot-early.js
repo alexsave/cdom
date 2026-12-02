@@ -9,5 +9,17 @@
  * and the page's query), every script it needs inline, since Netscape 2 has no SCRIPT SRC (section 16); nothing
  * replaces it. The frames' names are the shim's (cdomView, cdomApp), and the view's handlers call parent.cdomApp. */
 if (!(document.getElementById && document.createElement)) {
-    document.write("<frameset rows=\"*,1\" border=\"0\" frameborder=\"0\" framespacing=\"0\"><frame name=\"cdomView\" src=\"about:blank\" marginwidth=\"8\" marginheight=\"8\"><frame name=\"cdomApp\" src=\"" + "/*CDOM_APP_DOC*/" + location.search + "\" scrolling=\"no\" noresize></frameset>");
+    /* The query goes into the markup inside a quoted attribute, so a quote or an angle bracket in it (the browser
+     * passes them unescaped) is written as its percent escape, which the app document reads back the same: a link
+     * cannot end the attribute and write markup of its own. A loop of charAt, since JavaScript 1.0 has no regex. */
+    var cdomQ = location.search, cdomS = "", cdomI, cdomC;
+    for (cdomI = 0; cdomI < cdomQ.length; cdomI++) {
+        cdomC = cdomQ.charAt(cdomI);
+        if (cdomC == "\"") cdomC = "%22";
+        else if (cdomC == "'") cdomC = "%27";
+        else if (cdomC == "<") cdomC = "%3C";
+        else if (cdomC == ">") cdomC = "%3E";
+        cdomS = cdomS + cdomC;
+    }
+    document.write("<frameset rows=\"*,1\" border=\"0\" frameborder=\"0\" framespacing=\"0\"><frame name=\"cdomView\" src=\"about:blank\" marginwidth=\"8\" marginheight=\"8\"><frame name=\"cdomApp\" src=\"" + "/*CDOM_APP_DOC*/" + cdomS + "\" scrolling=\"no\" noresize></frameset>");
 }
