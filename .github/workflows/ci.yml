@@ -38,32 +38,41 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # cdom needs wasm-ld 23 or later (src/cdom.c, cd_tmpz: __rodata_start; cdom.mk refuses an older one), which Ubuntu 24.04 does not ship.
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          # The key goes to a file first: in a pipe into tee, a failed download still left tee's empty file behind,
+          # and apt then failed later with a misleading NO_PUBKEY (run of 5a3e094). A file download fails the step here.
+          k="$RUNNER_TEMP/apt.llvm.org.asc"
+          curl -fsSL --retry 5 --retry-all-errors -o "$k" https://apt.llvm.org/llvm-snapshot.gpg.key
+          grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "$k" || { echo "apt.llvm.org key: not a PGP public key" >&2; exit 1; }
+          sudo install -m 644 "$k" /etc/apt/trusted.gpg.d/apt.llvm.org.asc
           echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang-23 lld-23 llvm-23 libjpeg-turbo-progs lynx
           echo "WASM_CC=/usr/lib/llvm-23/bin/clang" >> "$GITHUB_ENV"
           # Ubuntu's binaryen (116) writes wasm2js output of another shape than tools/legacy/build.mjs reads (brew has 130).
           b=binaryen-version_130-x86_64-linux.tar.gz
-          curl -fsSL -o "$RUNNER_TEMP/$b" "https://github.com/WebAssembly/binaryen/releases/download/version_130/$b"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/$b" "https://github.com/WebAssembly/binaryen/releases/download/version_130/$b"
           echo "0a18362361ad05465118cd8eeb72edaeec89de6894bc283576ef4e07aa3babcc  $RUNNER_TEMP/$b" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$b" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/binaryen-version_130/bin" >> "$GITHUB_PATH"
-          echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
-          # Ubuntu 24.04 restricts unprivileged user namespaces, which Chrome's sandbox needs.
-          echo "CHROME_ARGS=--no-sandbox" >> "$GITHUB_ENV"
-          echo "CJPEG=/usr/bin/cjpeg" >> "$GITHUB_ENV"
-          echo "DJPEG=/usr/bin/djpeg" >> "$GITHUB_ENV"
-          echo "JPEGTRAN=/usr/bin/jpegtran" >> "$GITHUB_ENV"
+          {
+              echo "CHROME=$(command -v google-chrome)"
+              # Ubuntu 24.04 restricts unprivileged user namespaces, which Chrome's sandbox needs.
+              echo "CHROME_ARGS=--no-sandbox"
+              echo "CJPEG=/usr/bin/cjpeg"
+              echo "DJPEG=/usr/bin/djpeg"
+              echo "JPEGTRAN=/usr/bin/jpegtran"
+          } >> "$GITHUB_ENV"
 
       - name: Toolchain (macOS)
         if: runner.os == 'macOS'
         run: |
           brew install llvm lld binaryen libjpeg-turbo lynx
           p="$(brew --prefix libjpeg-turbo)/bin"
-          echo "CJPEG=$p/cjpeg" >> "$GITHUB_ENV"
-          echo "DJPEG=$p/djpeg" >> "$GITHUB_ENV"
-          echo "JPEGTRAN=$p/jpegtran" >> "$GITHUB_ENV"
+          {
+              echo "CJPEG=$p/cjpeg"
+              echo "DJPEG=$p/djpeg"
+              echo "JPEGTRAN=$p/jpegtran"
+          } >> "$GITHUB_ENV"
 
       - name: Dependencies
         run: |
