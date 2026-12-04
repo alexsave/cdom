@@ -1694,6 +1694,78 @@ var cdom = (() => {
         shareAnswer(exports.cd_share_done, token, sharing);
     }
 
+    // Passkeys (src/cdom_credentials.c): C asks with a token, and the answer is one of C's status codes
+    // and the credential's buffers, unparsed, each copied into a block of cd_bytes_buf's, always from the
+    // event loop. C's bytes and strings are read during the call.
+    const PASSKEY_FAILED = 0;
+    const PASSKEY_DONE = 1;
+    const PASSKEY_UNAVAILABLE = 2;
+    const PASSKEY_CANCELLED = 3;
+    // A buffer of the answer into C memory as its pointer and length; none (a userHandle of null): 0, 0.
+    function passkeyBytes(data) {
+        if (!data) {
+            return [0, 0];
+        }
+        const incoming = bytesOf(data);
+        const ptr = exports.cd_bytes_buf(incoming.length);
+        writeBytes(ptr, incoming, incoming.length);
+        return [ptr, incoming.length];
+    }
+    // Asks the browser (ask(credentials) gives its promise) and answers answer(token, status, then each
+    // buffer fields picks from the response as a pointer and a length). No WebAuthn: unavailable; a
+    // NotAllowedError (the user closed the prompt, the timeout passed): cancelled; any other: failed.
+    function passkeyAnswer(answer, token, ask, fields) {
+        const credentials = globalThis.PublicKeyCredential && navigator.credentials;
+        let settled = Promise.resolve([PASSKEY_UNAVAILABLE]);
+        if (credentials) {
+            try {
+                settled = ask(credentials);
+            } catch (error) {
+                settled = Promise.reject(error);
+            }
+            settled = settled.then((credential) => [PASSKEY_DONE, credential.rawId, credential.response],
+                (error) => [error && error.name === "NotAllowedError" ? PASSKEY_CANCELLED : PASSKEY_FAILED]);
+        }
+        settled.then(([status, id, response]) => {
+            const args = [token, status, ...passkeyBytes(id)];
+            for (const field of fields) {
+                args.push(...passkeyBytes(response && response[field]));
+            }
+            answer(...args);
+        });
+    }
+    function passkey_create(token, rpPtr, rpLen, namePtr, nameLen, userPtr, userLen, userNamePtr, userNameLen,
+        displayPtr, displayLen, challengePtr, challengeLen, algsPtr, algsCount, timeoutMs) {
+        if (stale()) {
+            views();
+        }
+        const pubKeyCredParams = [];
+        for (let k = 0; k < algsCount; k++) {
+            pubKeyCredParams.push({ type: "public-key", alg: load32((algsPtr >> 2) + k) | 0 });
+        }
+        const publicKey = {
+            rp: { id: utf8(rpPtr, rpLen), name: utf8(namePtr, nameLen) },
+            user: { id: copyBytes(userPtr, userLen), name: utf8(userNamePtr, userNameLen), displayName: utf8(displayPtr, displayLen) },
+            challenge: copyBytes(challengePtr, challengeLen),
+            pubKeyCredParams,
+            authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
+            attestation: "none",
+        };
+        if (timeoutMs) {
+            publicKey.timeout = timeoutMs;
+        }
+        passkeyAnswer(exports.cd_passkey_created_done, token, (credentials) => credentials.create({ publicKey }),
+            ["clientDataJSON", "attestationObject"]);
+    }
+    function passkey_get(token, rpPtr, rpLen, challengePtr, challengeLen, timeoutMs) {
+        const publicKey = { rpId: utf8(rpPtr, rpLen), challenge: copyBytes(challengePtr, challengeLen), userVerification: "required" };
+        if (timeoutMs) {
+            publicKey.timeout = timeoutMs;
+        }
+        passkeyAnswer(exports.cd_passkey_asserted_done, token, (credentials) => credentials.get({ publicKey }),
+            ["clientDataJSON", "authenticatorData", "signature", "userHandle"]);
+    }
+
     // The page's fonts (src/cdom_fonts.c): C asks to hear when they are ready, with a deadline, and
     // hears when a load is done.
     const FONTS_TIMEOUT = 0;
@@ -1914,6 +1986,7 @@ var cdom = (() => {
                 url_read, url_go, url_step, title,
                 language, prefs,
                 clipboard_write, share,
+                passkey_create, passkey_get,
                 fonts_wait,
             },
             env: env || {},

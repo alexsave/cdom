@@ -15,7 +15,7 @@
 #   CDOM_LDFLAGS  the link flags of a cdom module
 #   CDOM_SRC      the core sources every app links (cdom.c, and mini.c, the program's libc)
 #   CDOM_NET_SRC, CDOM_STORE_SRC, CDOM_RANDOM_SRC, CDOM_AUDIO_SRC, CDOM_URL_SRC, CDOM_LOCALE_SRC,
-#   CDOM_SHARE_SRC, CDOM_FONTS_SRC, CDOM_UI_SRC, CDOM_FILE_SRC, CDOM_JOB_SRC
+#   CDOM_SHARE_SRC, CDOM_CREDENTIALS_SRC, CDOM_FONTS_SRC, CDOM_UI_SRC, CDOM_FILE_SRC, CDOM_JOB_SRC
 #   CDOM_IMAGE_PARTS (own inflate vendor sjlj file) and their _SRC and _CFLAGS: the image module
 #                 (src/cdom_image.h), which is parts only: cdom's files, its inflate, libjpeg-turbo, the
 #                 setjmp file, and (with the file module too) the glue to a picked file
@@ -45,7 +45,7 @@
 #
 #   APP_WASM, APP_SRC, APP_MODULES, APP_CFLAGS, APP_LDFLAGS
 #                 the app's module: $(APP_WASM) is built from $(APP_SRC), $(CDOM_SRC) and the optional
-#                 modules APP_MODULES names (net store random audio url locale share fonts ui file image job: their
+#                 modules APP_MODULES names (net store random audio url locale share credentials fonts ui file image job: their
 #                 CDOM_<NAME>_SRC) with $(CDOM_OPT) $(CDOM_CFLAGS) $(APP_CFLAGS) $(CDOM_LDFLAGS) $(APP_LDFLAGS)
 #   APP_JOBS, APP_JOB_<name>_SRC, APP_JOB_<name>_MODULES, APP_JOB_CFLAGS, APP_JOB_LDFLAGS
 #                 the app's job modules (src/cdom_job.h, src/cdom_job_mod.h): for each name in APP_JOBS,
@@ -162,6 +162,7 @@ CDOM_AUDIO_SRC  := $(CDOM)/src/cdom_audio.c
 CDOM_URL_SRC    := $(CDOM)/src/cdom_url.c
 CDOM_LOCALE_SRC := $(CDOM)/src/cdom_locale.c
 CDOM_SHARE_SRC  := $(CDOM)/src/cdom_share.c
+CDOM_CREDENTIALS_SRC := $(CDOM)/src/cdom_credentials.c
 CDOM_FONTS_SRC  := $(CDOM)/src/cdom_fonts.c
 CDOM_UI_SRC     := $(CDOM)/src/cdom_ui.c
 CDOM_FILE_SRC   := $(CDOM)/src/cdom_file.c
@@ -248,7 +249,7 @@ cdom_mk_page = $(CDOM_PAGE_TOOL) --page $(call cdom_mk_q,$(1)) --out $(call cdom
   --lits $(call cdom_mk_q,$(6))$(if $(3), --wasm $(call cdom_mk_q,$(3)))$(if $(4), --wasm-url $(call cdom_mk_q,$(4)))$(if $(5), --title $(call cdom_mk_q,$(5))) \
   $(if $(7),--simd-wasm $(call cdom_mk_q,$(7)) )$(if $(8),--simd-wasm-url $(call cdom_mk_q,$(8)) )--css-dir src $(9)
 
-CDOM_MODULES := net store random audio url locale share fonts ui file image job
+CDOM_MODULES := net store random audio url locale share credentials fonts ui file image job
 
 # The APP_WASM and APP_PAGE rules. Their targets are the names APP_WASM and APP_PAGE hold, which an app
 # may set after this include, so they are pattern rules (%.wasm and %.html: APP_WASM ends in .wasm,
