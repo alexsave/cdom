@@ -57,6 +57,9 @@ wasm -O2 "$here/out/file.wasm" "$here/file.c" "$here/../src/cdom.c" "$here/../sr
 page "$here/file.html" "$here/out/file.html" "$here/out/file.wasm"
 wasm -O2 "$here/out/file_cap.wasm" -DCDOM_HEAP_PAGES_MAX=200 "$here/file.c" "$here/../src/cdom.c" "$here/../src/cdom_file.c" "$here/../src/mini.c"
 page "$here/file.html" "$here/out/file_cap.html" "$here/out/file_cap.wasm"
+# Passkeys (tools/credentials.mjs): the module alone, on a page served from localhost.
+wasm -O2 "$here/out/credentials.wasm" "$here/credentials.c" "$here/../src/cdom.c" "$here/../src/cdom_credentials.c" "$here/../src/mini.c"
+page "$here/credentials.html" "$here/out/credentials.html" "$here/out/credentials.wasm"
 wasm -O2 "$here/out/host.wasm" "$here/host.c" "$here/../src/cdom.c" "$here/../src/mini.c"
 page "$here/host.html" "$here/out/host.html" "$here/out/host.wasm"
 wasm -O2 "$here/out/legacy.wasm" "$here/legacy.c" "$here/../src/cdom.c" "$here/../src/cdom_net.c" "$here/../src/cdom_file.c" "$here/../src/cdom_job.c" "$here/../src/cdom_image_sjlj.c" -DCDOM_IMAGE_SJLJ_JS "$here/../src/mini.c"
