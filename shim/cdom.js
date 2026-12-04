@@ -1736,12 +1736,11 @@ var cdom = (() => {
     }
     function passkey_create(token, rpPtr, rpLen, namePtr, nameLen, userPtr, userLen, userNamePtr, userNameLen,
         displayPtr, displayLen, challengePtr, challengeLen, algsPtr, algsCount, timeoutMs) {
-        if (stale()) {
-            views();
-        }
+        // The algorithms (C's int32_t, little-endian) through the same fresh path as every other read here.
+        const algs = copyBytes(algsPtr, algsCount * 4);
         const pubKeyCredParams = [];
-        for (let k = 0; k < algsCount; k++) {
-            pubKeyCredParams.push({ type: "public-key", alg: load32((algsPtr >> 2) + k) | 0 });
+        for (let k = 0; k < algsCount * 4; k += 4) {
+            pubKeyCredParams.push({ type: "public-key", alg: algs[k] | algs[k + 1] << 8 | algs[k + 2] << 16 | algs[k + 3] << 24 });
         }
         const publicKey = {
             rp: { id: utf8(rpPtr, rpLen), name: utf8(namePtr, nameLen) },
