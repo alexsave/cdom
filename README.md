@@ -335,7 +335,7 @@ flowchart TB
 
 - `CDOM_CFLAGS` and `CDOM_LDFLAGS` are the flags every cdom module needs: wasm32 with no C library but cdom's (`src/libc`, `src/mini.c`), bulk memory, no entry point, the memory exported and the stack placed first.
 - `CDOM_SRC` is the core every app links, and the APP_WASM rule adds it.
-- `APP_MODULES` names the optional modules the app uses (`net`, `store`, `random`, `audio`, `url`, `locale`, `share`, `credentials`, `fonts`, `ui`, `file`, `image`, `job`, each `src/cdom_<name>.h`), and the rule links them; a name that is not a module stops make.
+- `APP_MODULES` names the optional modules the app uses (`net`, `store`, `random`, `audio`, `url`, `locale`, `share`, `credentials`, `gpu`, `fonts`, `ui`, `file`, `image`, `job`, each `src/cdom_<name>.h`), and the rule links them; a name that is not a module stops make.
   A module may be several files, and a module with third-party code compiles it apart, as objects with flags of its own (`-w` and a private `-I`), so an app's `-Wall -Werror` still links it and the app's files never see that code's headers (cdom.mk, `CDOM_<NAME>_PARTS`).
 - `file` (`src/cdom_file.h`) brings a picked file's bytes into C memory: `cd_file_read_cb(input, index, max_bytes, fn, ctx)` (or `cd_file_read` with a token, to `cd_on_file`) answers once with a status and the bytes, valid until the callback returns; a file over `max_bytes` is refused from its size and never read.
 - `image` (`src/cdom_image.h`) decodes a JPEG or PNG in C and resizes it: `cd_image_resize(p, len, max_w, max_h, &rgba, &w, &h)` answers an RGBA block of the largest size inside the box, the aspect kept, never enlarged, the EXIF orientation applied, which the app frees with `cd_free`; `cd_image_probe` reads only the header.
