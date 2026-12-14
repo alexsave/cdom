@@ -1765,6 +1765,251 @@ var cdom = (() => {
             ["clientDataJSON", "authenticatorData", "signature", "userHandle"]);
     }
 
+    // WebGPU (src/cdom_gpu.c): every GPU object is an index into gpuObjects (0 is none), so C holds small ints.
+    // A call before the device is ready, or with a bad id, does nothing and answers 0. The canvas's backing
+    // store is its CSS size times devicePixelRatio.
+    const GPU_OK = 0;
+    const GPU_NO_WEBGPU = 1;
+    const GPU_NO_ADAPTER = 2;
+    const GPU_NO_DEVICE = 3;
+    const GPU_LOST = 4;
+    const GPU_FORMATS = ["rgba8unorm", "rgba8unorm-srgb", "r8unorm"];
+    const GPU_VERTEX_FORMATS = ["float32", "float32x2", "float32x3", "float32x4", "unorm8x4", "uint32", "uint32x2", "uint32x4", "sint32"];
+    const GPU_BLENDS = [
+        undefined,
+        { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } },
+        { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } },
+        { color: { srcFactor: "one", dstFactor: "one" }, alpha: { srcFactor: "one", dstFactor: "one" } },
+    ];
+    const gpuObjects = [null];
+    let gpuDevice = null;
+    let gpuContext = null;
+    let gpuCanvas = null;
+    let gpuFormat = "";
+    let gpuEncoder = null;
+    let gpuPass = null;
+    function gpuAdd(object) {
+        gpuObjects.push(object);
+        return gpuObjects.length - 1;
+    }
+    function gpuSize(width, height) {
+        const dpr = globalThis.devicePixelRatio || 1;
+        gpuCanvas.width = Math.max(1, Math.round(width * dpr));
+        gpuCanvas.height = Math.max(1, Math.round(height * dpr));
+    }
+    function gpu_init(id) {
+        const answer = (status) => {
+            setTimeout(() => exports.cd_gpu_ready_done(status), 0);
+        };
+        if (!globalThis.navigator || !navigator.gpu) {
+            answer(GPU_NO_WEBGPU);
+            return;
+        }
+        // The canvas is read once the device is in: C may have made it in the same call, before its flush.
+        navigator.gpu.requestAdapter().then((adapter) => {
+            if (!adapter) {
+                answer(GPU_NO_ADAPTER);
+                return null;
+            }
+            return adapter.requestDevice().then((device) => {
+                const canvas = nodes[id];
+                const context = canvas && canvas.getContext("webgpu");
+                if (!context) {
+                    answer(GPU_NO_DEVICE);
+                    return;
+                }
+                gpuDevice = device;
+                gpuContext = context;
+                gpuCanvas = canvas;
+                gpuFormat = navigator.gpu.getPreferredCanvasFormat();
+                device.onuncapturederror = (event) => console.error("cdom gpu: " + event.error.message);
+                const box = canvas.getBoundingClientRect();
+                gpuSize(box.width || canvas.width, box.height || canvas.height);
+                context.configure({ device, format: gpuFormat, alphaMode: "premultiplied" });
+                device.lost.then((info) => {
+                    console.error("cdom gpu: device lost: " + info.reason + " " + info.message);
+                    gpuDevice = null;
+                    answer(GPU_LOST);
+                });
+                answer(GPU_OK);
+            }, (error) => {
+                console.error("cdom gpu: requestDevice", error);
+                answer(GPU_NO_DEVICE);
+            });
+        }).catch((error) => {
+            console.error("cdom gpu: init", error);
+            answer(GPU_NO_ADAPTER);
+        });
+    }
+    function gpu_resize(width, height) {
+        if (!gpuCanvas) {
+            return;
+        }
+        gpuCanvas.style.width = width + "px";
+        gpuCanvas.style.height = height + "px";
+        gpuSize(width, height);
+    }
+    function gpu_buffer(size, usage) {
+        if (!gpuDevice) {
+            return 0;
+        }
+        const flags = GPUBufferUsage;
+        let use = flags.COPY_DST;
+        use |= usage & 1 ? flags.VERTEX : 0;
+        use |= usage & 2 ? flags.INDEX : 0;
+        use |= usage & 4 ? flags.UNIFORM : 0;
+        use |= usage & 8 ? flags.STORAGE : 0;
+        return gpuAdd(gpuDevice.createBuffer({ size: (size + 3) & ~3, usage: use }));
+    }
+    function gpu_write(id, offset, ptr, length) {
+        const buffer = gpuObjects[id];
+        if (!gpuDevice || !buffer) {
+            return;
+        }
+        gpuDevice.queue.writeBuffer(buffer, offset, memory.buffer, ptr, length & ~3);
+    }
+    function gpu_texture(width, height, format) {
+        if (!gpuDevice) {
+            return 0;
+        }
+        const texture = gpuDevice.createTexture({
+            size: [width, height], format: GPU_FORMATS[format] || GPU_FORMATS[0],
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        });
+        return gpuAdd(texture);
+    }
+    function gpu_texture_write(id, ptr, width, height, bytesPerRow) {
+        const texture = gpuObjects[id];
+        if (!gpuDevice || !texture) {
+            return;
+        }
+        gpuDevice.queue.writeTexture({ texture }, memory.buffer, { offset: ptr, bytesPerRow, rowsPerImage: height }, [width, height]);
+    }
+    function gpu_sampler(filter) {
+        if (!gpuDevice) {
+            return 0;
+        }
+        const mode = filter ? "linear" : "nearest";
+        return gpuAdd(gpuDevice.createSampler({ magFilter: mode, minFilter: mode }));
+    }
+    function gpu_pipeline(wgslPtr, wgslLen, vsPtr, vsLen, fsPtr, fsLen, layoutPtr, layoutLen, blend) {
+        if (!gpuDevice) {
+            return 0;
+        }
+        if (stale()) {
+            views();
+        }
+        const buffers = [];
+        if (layoutLen >= 4) {
+            let at = layoutPtr >> 2;
+            const count = load32(at++);
+            for (let b = 0; b < count; b++) {
+                const arrayStride = load32(at++);
+                const stepMode = load32(at++) ? "instance" : "vertex";
+                const nattrs = load32(at++);
+                const attributes = [];
+                for (let k = 0; k < nattrs; k++) {
+                    const shaderLocation = load32(at++);
+                    const format = GPU_VERTEX_FORMATS[load32(at++)];
+                    attributes.push({ shaderLocation, format, offset: load32(at++) });
+                }
+                buffers.push({ arrayStride, stepMode, attributes });
+            }
+        }
+        const module = gpuDevice.createShaderModule({ code: utf8(wgslPtr, wgslLen) });
+        module.getCompilationInfo().then((info) => {
+            for (const message of info.messages) {
+                if (message.type === "error") {
+                    console.error("cdom gpu: WGSL " + message.lineNum + ":" + message.linePos + " " + message.message);
+                }
+            }
+        });
+        const target = { format: gpuFormat };
+        if (GPU_BLENDS[blend]) {
+            target.blend = GPU_BLENDS[blend];
+        }
+        let pipeline = null;
+        try {
+            pipeline = gpuDevice.createRenderPipeline({
+                layout: "auto",
+                vertex: { module, entryPoint: utf8(vsPtr, vsLen), buffers },
+                fragment: { module, entryPoint: utf8(fsPtr, fsLen), targets: [target] },
+                primitive: { topology: "triangle-list" },
+            });
+        } catch (error) {
+            console.error("cdom gpu: pipeline", error);
+            return 0;
+        }
+        return gpuAdd({ pipeline, groups: [], bindGroups: [] });
+    }
+    function gpu_bind(id, group, binding, kind, resourceId) {
+        const entry = gpuObjects[id];
+        const object = gpuObjects[resourceId];
+        if (!entry || !entry.pipeline || !object) {
+            return;
+        }
+        const resource = kind === 0 ? { buffer: object } : kind === 1 ? object.createView() : object;
+        const entries = entry.groups[group] || (entry.groups[group] = []);
+        const at = entries.findIndex((e) => e.binding === binding);
+        if (at >= 0) {
+            entries[at].resource = resource;
+        } else {
+            entries.push({ binding, resource });
+        }
+        entry.bindGroups[group] = null;
+    }
+    function gpu_frame_begin(r, g, b, a) {
+        if (!gpuDevice) {
+            return;
+        }
+        gpuEncoder = gpuDevice.createCommandEncoder();
+        gpuPass = gpuEncoder.beginRenderPass({
+            colorAttachments: [{
+                view: gpuContext.getCurrentTexture().createView(),
+                clearValue: { r: r * a, g: g * a, b: b * a, a },
+                loadOp: "clear",
+                storeOp: "store",
+            }],
+        });
+    }
+    function gpu_draw(id, vbufsPtr, count, vertexCount, instanceCount, firstInstance) {
+        const entry = gpuObjects[id];
+        if (!gpuPass || !entry || !entry.pipeline) {
+            return;
+        }
+        if (stale()) {
+            views();
+        }
+        gpuPass.setPipeline(entry.pipeline);
+        for (let k = 0; k < count; k++) {
+            const buffer = gpuObjects[load32((vbufsPtr >> 2) + k)];
+            if (buffer) {
+                gpuPass.setVertexBuffer(k, buffer);
+            }
+        }
+        for (let group = 0; group < entry.groups.length; group++) {
+            if (!entry.groups[group]) {
+                continue;
+            }
+            if (!entry.bindGroups[group]) {
+                entry.bindGroups[group] = gpuDevice.createBindGroup({
+                    layout: entry.pipeline.getBindGroupLayout(group), entries: entry.groups[group],
+                });
+            }
+            gpuPass.setBindGroup(group, entry.bindGroups[group]);
+        }
+        gpuPass.draw(vertexCount, instanceCount, 0, firstInstance);
+    }
+    function gpu_frame_end() {
+        if (!gpuPass) {
+            return;
+        }
+        gpuPass.end();
+        gpuDevice.queue.submit([gpuEncoder.finish()]);
+        gpuPass = null;
+        gpuEncoder = null;
+    }
+
     // The page's fonts (src/cdom_fonts.c): C asks to hear when they are ready, with a deadline, and
     // hears when a load is done.
     const FONTS_TIMEOUT = 0;
@@ -1986,6 +2231,8 @@ var cdom = (() => {
                 language, prefs,
                 clipboard_write, share,
                 passkey_create, passkey_get,
+                gpu_init, gpu_resize, gpu_buffer, gpu_write, gpu_texture, gpu_texture_write, gpu_sampler,
+                gpu_pipeline, gpu_bind, gpu_frame_begin, gpu_draw, gpu_frame_end,
                 fonts_wait,
             },
             env: env || {},

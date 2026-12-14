@@ -1,0 +1,21 @@
+/* The page around the canvas. The build writes every .css file under src/ into the page's <head>. */
+body {
+    margin: 0;
+    background: #0b1020;
+    color: #e8ecf4;
+    font-family: system-ui, sans-serif;
+}
+.stage {
+    margin: 1rem;
+}
+.stage h1 {
+    margin: 0 0 0.5rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+.view {
+    display: block;
+    width: 960px;
+    height: 600px;
+    max-width: 100%;
+}

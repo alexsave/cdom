@@ -1,0 +1,12 @@
+# cdom.mk's link flags (CDOM_LDFLAGS) that a Rust cdylib for wasm32 does not already have: it has no entry and
+# exports its memory as cdom's builds do. The stack goes first, and the string table's bounds and stamp are
+# exported for tools/cdlits. An app built on cdom-sys copies this into its own .cargo/config.toml.
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "-C", "link-arg=--stack-first",
+    "-C", "link-arg=--export-if-defined=__start_cd_lits",
+    "-C", "link-arg=--export-if-defined=__stop_cd_lits",
+    "-C", "link-arg=--export-if-defined=__start_cd_chars",
+    "-C", "link-arg=--export-if-defined=__stop_cd_chars",
+    "-C", "link-arg=--export-if-defined=cd_lits_stamp",
+]

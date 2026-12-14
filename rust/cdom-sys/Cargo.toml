@@ -1,0 +1,24 @@
+[package]
+name = "cdom-sys"
+version = "0.1.0"
+edition = "2021"
+description = "cdom's C (src/cdom.c, src/cdom_gpu.c) built for wasm32-unknown-unknown, with bindgen's bindings to cdom.h and cdom_gpu.h"
+license = "MIT"
+build = "build.rs"
+links = "cdom"
+
+[lib]
+path = "src/lib.rs"
+
+[build-dependencies]
+cc = "1"
+
+[[example]]
+name = "quads"
+path = "examples/quads/main.rs"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
